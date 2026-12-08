@@ -13,6 +13,7 @@ const DDL = [
     note TEXT NOT NULL DEFAULT '',
     access_token TEXT NOT NULL DEFAULT '',
     newapi_user_id TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
     sort INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -76,6 +77,7 @@ const COLUMNS: Record<string, Array<[string, string]>> = {
   sites: [
     ["access_token", "access_token TEXT NOT NULL DEFAULT ''"],
     ["newapi_user_id", "newapi_user_id TEXT NOT NULL DEFAULT ''"],
+    ["user_agent", "user_agent TEXT NOT NULL DEFAULT ''"],
   ],
   api_keys: [
     ["auto_claimed_at", "auto_claimed_at INTEGER"],

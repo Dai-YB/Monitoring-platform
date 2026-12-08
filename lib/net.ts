@@ -1,3 +1,5 @@
+import { withUserAgent } from "./user-agent";
+
 // Low-level HTTP helper for upstream calls. Every request has a hard timeout,
 // a capped body size, and an optional early stop for SSE streams, so a slow or
 // chatty upstream can never hang a Pages Function invocation.
@@ -47,20 +49,52 @@ async function readCapped(res: Response, maxBytes: number, stopEarly?: (t: strin
   return text;
 }
 
+// Some relays prepend a JSON error to an SSE failure. Keep that first, specific
+// error instead of displaying the entire mixed body or the generic SSE wrapper.
+function leadingJsonError(text: string): any | null {
+  const s = text.trimStart();
+  if (!s.startsWith("{")) return null;
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let i = 0; i < Math.min(s.length, 16384); i++) {
+    const ch = s[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) {
+      if (!/^\s*(event:|data:)/.test(s.slice(i + 1))) return null;
+      try {
+        const body = JSON.parse(s.slice(0, i + 1));
+        return body?.error || body?.type === "error" ? body : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 export async function httpRequest(url: string, init: RequestInit, opts: HttpOptions = {}): Promise<HttpResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const start = Date.now();
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetch(url, { ...init, headers: withUserAgent(init.headers), signal: controller.signal });
     const latency = Date.now() - start;
     const ctype = res.headers.get("content-type") || "";
     const sseHeader = ctype.includes("text/event-stream");
     const text = await readCapped(res, opts.maxBytes ?? DEFAULT_MAX_BYTES, sseHeader ? opts.stopEarly : undefined);
     // Some relays stream SSE under a JSON content-type; detect by shape too.
-    const sse = sseHeader || /^\s*(data:|event:|:)/.test(text);
-    let body: any = text;
-    if (!sse) {
+    const primaryError = leadingJsonError(text);
+    const sse = !primaryError && (sseHeader || /^\s*(data:|event:|:)/.test(text));
+    let body: any = primaryError ?? text;
+    if (!sse && !primaryError) {
       try {
         body = text ? JSON.parse(text) : null;
       } catch {

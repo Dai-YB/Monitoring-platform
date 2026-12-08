@@ -1,7 +1,8 @@
 import { classifyResponse, sseVerdict, type Classified, type Shape } from "./classify";
 import { delay, httpRequest, redact } from "./net";
-import { buildProbeRequest, DEFAULT_CC_VERSION, TOKEN_LADDER, type UaMode } from "./request";
+import { buildProbeRequest, TOKEN_LADDER, type UaMode } from "./request";
 import type { ProbeAttemptLog } from "./types";
+import { DEFAULT_CC_VERSION } from "./user-agent";
 
 // Sends probe requests within one key test's budget (calls + deadline) and
 // adapts a single endpoint shape + model to the rejections we know how to fix.
@@ -32,6 +33,7 @@ export class ProbeRunner {
     private readonly key: string,
     private readonly deadline: number,
     private readonly maxCalls: number,
+    private readonly userAgent?: string,
   ) {}
 
   canCall(): boolean {
@@ -41,42 +43,53 @@ export class ProbeRunner {
   private async once(shape: Shape, model: string, tokenIdx: number, stream: boolean, ua: UaMode, strict: boolean): Promise<Run> {
     this.calls++;
     const tokens = TOKEN_LADDER[shape][tokenIdx];
-    const req = buildProbeRequest(shape, this.base, this.key, model, { tokens, stream, ua, ccVersion: this.ccVersion, strict });
+    const req = buildProbeRequest(shape, this.base, this.key, model, { tokens, stream, ua, userAgent: this.userAgent, ccVersion: this.ccVersion, strict });
     const r = await httpRequest(req.url, req.init, {
       timeoutMs: Math.min(ATTEMPT_TIMEOUT_MS, Math.max(1000, this.deadline - Date.now())),
       maxBytes: 262144,
       stopEarly: (t) => sseVerdict(t).kind !== "none",
     });
-    let c = classifyResponse(shape, r);
-    // A "Claude Code only" answer on a non-Anthropic path only says this path is
-    // wrong for the group; the Anthropic shape carries the Claude Code identity.
-    if (c.outcome === "ccOnly" && shape !== "anthropic") c = { ...c, outcome: "endpoint" };
+    const c = classifyResponse(shape, r);
     const ra = Number(r.headers?.get("retry-after"));
-    this.attempts.push({ endpoint: req.path, model, status: r.status, outcome: c.outcome, ms: r.latency, note: c.outcome === "ok" ? undefined : redact(c.message).slice(0, 140) });
+    this.attempts.push({
+      endpoint: req.path, model, status: r.status, outcome: c.outcome, ms: r.latency,
+      user_agent: new Headers(req.init.headers).get("User-Agent") ?? undefined,
+      note: c.outcome === "ok" ? undefined : redact(c.message).slice(0, 140),
+    });
     return { c, status: r.status, latency: r.latency, path: req.path, model, shape, retryAfterMs: Number.isFinite(ra) && ra > 0 ? ra * 1000 : null };
   }
 
-  // One shape + model, adapting to fixable rejections (output-limit parameter,
-  // stream-only, Claude Code version/identity, bot filter, one short retry).
+  // One shape + model, adapting to fixable rejections. A configured UA is fixed:
+  // neither a generic client rejection nor a version gate may overwrite it.
   async combo(shape: Shape, model: string): Promise<Run | null> {
     let tokenIdx = 0;
     let stream = false;
-    let ua: UaMode = "native";
+    let ua: UaMode = "default";
+    const fixedUa = Boolean(this.userAgent?.trim());
+    const triedUa = new Set<UaMode>();
+    const fallbackUas: UaMode[] = shape === "anthropic" ? ["claude", "browser"] : ["browser", "sdk"];
     let strict = false;
     let versionTried = false;
     let rateRetried = false;
     let last: Run | null = null;
     for (let step = 0; step < 4 && this.canCall(); step++) {
+      triedUa.add(ua);
       last = await this.once(shape, model, tokenIdx, stream, ua, strict);
       const { outcome, version, uaFixable } = last.c;
       if (outcome === "param" && tokenIdx + 1 < TOKEN_LADDER[shape].length) tokenIdx++;
       else if (outcome === "stream" && !stream) stream = true;
-      else if (outcome === "ccVersion" && version && !versionTried && version !== this.ccVersion) {
+      else if (outcome === "ccVersion" && shape === "anthropic" && !fixedUa && version && !versionTried && (version !== this.ccVersion || ua !== "claude")) {
         versionTried = true;
         this.ccVersion = version;
-      } else if (outcome === "ccOnly" && shape === "anthropic" && !strict) strict = true;
-      else if (outcome === "blocked" && uaFixable && ua === "native") ua = "alt";
-      else if (outcome === "transient" && !this.retriedNetwork && last.latency < 8000) {
+        ua = "claude";
+      } else if (outcome === "ccOnly" && shape === "anthropic" && !strict) {
+        if (!fixedUa) ua = "claude";
+        strict = true;
+      } else if (outcome === "blocked" && uaFixable && !fixedUa) {
+        const next = fallbackUas.find((candidate) => !triedUa.has(candidate));
+        if (!next) break;
+        ua = next;
+      } else if (outcome === "transient" && !this.retriedNetwork && last.latency < 8000) {
         this.retriedNetwork = true;
         await delay(RETRY_DELAY_MS);
       } else if (outcome === "rateLimited" && !rateRetried) {

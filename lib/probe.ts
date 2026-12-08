@@ -3,6 +3,7 @@ import { orderProbeModels, shapesFor } from "./models";
 import { redact } from "./net";
 import { ProbeRunner, type Run } from "./attempt";
 import type { KeyState, ModelRatio, ProbeSummary } from "./types";
+import { isCodexUserAgent } from "./user-agent";
 
 // The authoritative liveness probe: 可用 means a real completion came back,
 // nothing less. Models the operator really uses go first (pinned model, the one
@@ -32,9 +33,10 @@ export interface ProbeInput {
   preferred: string[]; // pinned / last good / really used models, in order
   hint: Classified | null; // what GET /v1/models said about the key
   deadlineAt?: number;
+  userAgent?: string;
 }
 
-const INCONCLUSIVE_ORDER: Outcome[] = ["blocked", "ccOnly", "ccVersion", "rateLimited", "internal", "upstream", "transient", "param", "stream", "other"];
+const INCONCLUSIVE_ORDER: Outcome[] = ["blocked", "codexOnly", "ccOnly", "ccVersion", "rateLimited", "internal", "upstream", "transient", "param", "stream", "other"];
 
 function describe(run: Run, tried: number): string {
   const m = run.c.message;
@@ -45,6 +47,8 @@ function describe(run: Run, tried: number): string {
       return `上游限流或繁忙：${m}`;
     case "transient":
       return `连接上游失败（超时或网络错误）：${m}`;
+    case "codexOnly":
+      return `Codex 客户端校验未通过（仅设置 User-Agent 可能不足）：${m}`;
     case "ccOnly":
       return `该分组仅允许 Claude Code 客户端，检测请求未被放行：${m}`;
     case "ccVersion":
@@ -62,7 +66,7 @@ type Step = "next" | "nextModel" | "stop" | "done";
 
 export async function probeKey(base: string, key: string, input: ProbeInput): Promise<ProbeOutcome> {
   const deadline = Math.min(input.deadlineAt ?? Infinity, Date.now() + PROBE_DEADLINE_MS);
-  const runner = new ProbeRunner(base, key, deadline, MAX_CALLS);
+  const runner = new ProbeRunner(base, key, deadline, MAX_CALLS, input.userAgent);
   const st = {
     rejections: input.hint?.outcome === "dead" ? 1 : 0,
     firstRejection: null as Run | null,
@@ -113,8 +117,17 @@ export async function probeKey(base: string, key: string, input: ProbeInput): Pr
       case "transient":
         st.inconclusive.push(run);
         return ++st.network >= 2 ? "stop" : "nextModel";
+      case "codexOnly":
+        st.inconclusive.push(run);
+        return run.shape === "responses" ? "stop" : "next";
+      case "ccOnly":
+      case "ccVersion":
+        // A client gate on another protocol may need the Anthropic shape, but
+        // even when no such shape works it says nothing about key validity.
+        st.inconclusive.push(run);
+        return run.shape === "anthropic" ? "stop" : "next";
       default:
-        // internal / ccOnly / ccVersion / rateLimited / param / stream: affects
+        // internal / rateLimited / param / stream: affects
         // the whole key or group — another model would only repeat it.
         st.inconclusive.push(run);
         return "stop";
@@ -125,6 +138,7 @@ export async function probeKey(base: string, key: string, input: ProbeInput): Pr
   // Pass 1: each model on its own shapes; a failing upstream skips to the next model.
   pass1: for (const model of order) {
     const shapes = shapesFor(model);
+    if (isCodexUserAgent(input.userAgent) && shapes.includes("responses")) shapes.reverse();
     for (let i = 0; i < shapes.length; i++) {
       if (!runner.canCall()) break pass1;
       const run = await runner.combo(shapes[i], model);

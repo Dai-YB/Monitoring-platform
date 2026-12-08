@@ -16,6 +16,7 @@ const OUTCOME: Record<string, { label: string; tone: string }> = {
   stream: { label: "需流式", tone: MUTED },
   ccVersion: { label: "版本校验", tone: MUTED },
   ccOnly: { label: "仅限 Claude Code", tone: ORANGE },
+  codexOnly: { label: "Codex 客户端受限", tone: ORANGE },
   rateLimited: { label: "限流", tone: ORANGE },
   upstream: { label: "上游故障", tone: ORANGE },
   blocked: { label: "被拦截", tone: ORANGE },
@@ -132,6 +133,11 @@ function Attempts({ attempts }: { attempts: ProbeAttempt[] }) {
               <code className="font-mono text-dark-400">{a.model}</code>
               <span className="font-mono text-dark-500">{a.status || "—"}</span>
               <span className="font-mono text-dark-500">{formatMs(a.ms)}</span>
+              {a.user_agent && (
+                <span className="min-w-0 basis-full break-all font-mono text-dark-400" title={a.user_agent}>
+                  UA: {a.user_agent}
+                </span>
+              )}
               {a.note && (
                 <span className="min-w-0 basis-full truncate text-dark-500 sm:basis-auto sm:flex-1" title={a.note}>
                   {a.note}

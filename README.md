@@ -106,6 +106,31 @@ npx wrangler pages secret put ADMIN_USERNAME   # 可选，默认 admin
 
 **访问令牌（可选，仅 New-API）**：部分 New-API 站点把 `/api/pricing` 锁在登录之后，用中转 `sk-` key 会返回 401，导致倍率读不到。此时在该站「个人设置 → 生成访问令牌」复制访问令牌，填到网站的「访问令牌」字段，即可读取分组倍率和账户余额（`/api/user/self`）；测活仍用 `sk-` key。新版 New-API 使用访问令牌时还要求 `New-Api-User` 请求头，请同时填写个人设置里显示的「用户 ID」。留空则用 `sk-` key 尝试，对未上锁的站点照常可用。
 
+### 🖥️ User-Agent / 客户端适配
+
+所有服务端上游请求（模型列表、真实补全、倍率、余额及其重试）默认携带 Windows Codex CLI UA：
+
+```text
+codex_cli_rs/0.174.0 (Windows 10.0.26200; x86_64) WindowsTerminal
+```
+
+版本依据：[Codex CLI 0.174.0 稳定版](https://github.com/openai/codex/releases/tag/rust-v0.174.0)（2026-12-04）；格式依据该版本的 `codex-rs/login/src/auth/default_client.rs`。默认值集中在 `lib/user-agent.ts`，不会在运行时联网检查或自动升级。
+
+- 网站的 **User-Agent** 留空即可使用默认值，已有网站无需逐个修改。
+- 若站点要求特定客户端，在「编辑网站 → User-Agent」选择预设或粘贴该站实际请求成功的 UA。自定义值固定用于该网站所有上游请求，包括重试；清空恢复默认。
+- Codex CLI UA 在 OpenAI 模型上优先使用 `/v1/responses`，不支持时再尝试聊天接口。明确的「仅限 Codex 官方客户端」限制保留为检测异常，不盲目切换到浏览器 UA；UA 之外的客户端校验需要站点侧允许监控请求。
+- 默认模式遇到一般客户端限制时会在既有请求预算内有限回退，保留 Claude Code 分组/版本适配；自定义 UA 不会被回退覆盖。IP 限制和验证码挑战不会靠换 UA 盲目重试。
+- 展开 Key 的「探测记录」可查看每次请求实际使用的 UA。修改网站 UA 会清除旧测活结果和余额缓存，需重新测活。
+- **UA 不是成功保证**：鉴权、余额、模型权限、IP 限制和验证码挑战仍可能导致失败，只有真实补全成功才会标记可用。
+
+本地回归测试（Node.js 22.15+；使用内置测试运行器与 SQLite，不需要真实 Key）：
+
+```bash
+npm test
+npm run typecheck
+npm run build
+```
+
 ### 🔒 安全说明
 
 - 所有 `/api/*`（除登录 / 会话检查）都需有效会话 Cookie；凭据用常量时间比较校验，令牌用 `SESSION_SECRET` 做 HMAC 签名、携带 `edit` 标志、7 天过期。
@@ -203,6 +228,14 @@ npx wrangler pages secret put ADMIN_USERNAME   # optional, defaults to "admin"
 **Group name**: if the relay differentiates ratios by group (e.g. `default` / `vip`), set the matching group name on the key; leave blank for the default group.
 
 **Access token (optional, New-API only)**: some New-API stations gate `/api/pricing` behind login, so the relay `sk-` key gets a 401 and ratios can't be read. Generate a user access token on that station ("Personal settings → Generate access token") and paste it into the site's "access token" field to read group ratios and the account balance (`/api/user/self`); liveness tests still use the `sk-` key. Newer New-API versions also require a `New-Api-User` header with the access token, so fill in the "user ID" shown in personal settings too. Leave it blank to try the `sk-` key, which works on stations that leave pricing public.
+
+### 🖥️ User-Agent / Client Compatibility
+
+All server-side upstream requests default to `codex_cli_rs/0.174.0 (Windows 10.0.26200; x86_64) WindowsTerminal`, including model listing, completions, pricing, balance and retries. The version is pinned to the [2026-12-04 stable release](https://github.com/openai/codex/releases/tag/rust-v0.174.0) in `lib/user-agent.ts`; there is no runtime version lookup.
+
+Leave a site's **User-Agent** empty to use the default, or choose/paste a known-working client UA in the site editor. A custom value applies to every upstream request and is never overwritten by fallback logic. Codex CLI UAs prefer `/v1/responses` for OpenAI models. An explicit Codex-only restriction remains inconclusive rather than rotating browser UAs; the station may need to allow monitoring clients. Default mode allows bounded compatibility fallbacks for generic client restrictions, including Claude Code gates, within the existing call/time limits. IP restrictions and CAPTCHA challenges do not trigger UA rotation. Probe logs show the actual UA; changing the setting invalidates old test/balance results. A UA alone never guarantees availability: a real completion is still required.
+
+Run local regression tests with `npm test` (Node.js 22.15+, no real keys required), then `npm run typecheck` and `npm run build`.
 
 ### 🔒 Security Notes
 

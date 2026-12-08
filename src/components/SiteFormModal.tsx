@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Globe, Loader2, X } from "lucide-react";
 import type { Site, SiteInput, SiteKind } from "../types";
 import { Modal } from "./Modal";
+import { BROWSER_UA, claudeUserAgent, DEFAULT_USER_AGENT, MAX_USER_AGENT_LENGTH, SDK_UA, userAgentError } from "../../lib/user-agent";
 
 const KINDS: Array<{ id: SiteKind; title: string; desc: string }> = [
   { id: "newapi", title: "New-API", desc: "One-API 及衍生，/api/pricing 读倍率" },
@@ -25,6 +26,7 @@ export function SiteFormModal({
   const [token, setToken] = useState("");
   const [clearToken, setClearToken] = useState(false);
   const [userId, setUserId] = useState(site?.newapi_user_id ?? "");
+  const [userAgent, setUserAgent] = useState(site?.user_agent ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hasToken = Boolean(site?.has_access_token) && !clearToken;
@@ -34,7 +36,9 @@ export function SiteFormModal({
     setError(null);
     setSaving(true);
     try {
-      const data: SiteInput = { name: name.trim(), base_url: baseUrl.trim(), kind, note: note.trim(), newapi_user_id: userId.trim() };
+      const uaError = userAgentError(userAgent);
+      if (uaError) throw new Error(uaError);
+      const data: SiteInput = { name: name.trim(), base_url: baseUrl.trim(), kind, note: note.trim(), newapi_user_id: userId.trim(), user_agent: userAgent.trim() };
       if (token.trim()) data.access_token = token.trim();
       else if (clearToken) data.clear_access_token = true;
       await onSubmit(data);
@@ -108,6 +112,30 @@ export function SiteFormModal({
             </p>
           </div>
         )}
+
+        <Field label="User-Agent（可选）">
+          <input
+            className="input font-mono text-xs"
+            aria-label="User-Agent（可选）"
+            value={userAgent}
+            onChange={(e) => setUserAgent(e.target.value)}
+            placeholder={DEFAULT_USER_AGENT}
+            maxLength={MAX_USER_AGENT_LENGTH}
+            list="user-agent-options"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <datalist id="user-agent-options">
+            <option value={DEFAULT_USER_AGENT}>Windows Codex CLI（默认）</option>
+            <option value={claudeUserAgent()}>Claude Code</option>
+            <option value={BROWSER_UA}>Windows Chrome</option>
+            <option value={SDK_UA}>OpenAI Python SDK</option>
+          </datalist>
+          <p className="mt-1 text-xs leading-relaxed text-dark-400">
+            留空默认使用 Windows Codex CLI。可填写该站实际请求成功的 UA，固定用于测活、模型、倍率和余额的所有请求。修改后会清除旧检测结果，请重新测活。
+          </p>
+          {userAgent && <button type="button" className="mt-1 text-xs text-primary-300 hover:text-primary-200" onClick={() => setUserAgent("")}>恢复默认 UA</button>}
+        </Field>
 
         <Field label="备注（可选）">
           <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="任意备注" />

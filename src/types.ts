@@ -16,6 +16,7 @@ export interface ProbeAttempt {
   model: string;
   status: number;
   outcome: string;
+  user_agent?: string;
   ms: number;
   note?: string;
 }
@@ -73,6 +74,7 @@ export interface Site {
   note: string;
   has_access_token: boolean;
   newapi_user_id: string;
+  user_agent: string;
   sort: number;
   created_at: number;
   updated_at: number;
@@ -86,6 +88,7 @@ export interface SiteInput {
   kind: SiteKind;
   note: string;
   newapi_user_id: string;
+  user_agent: string;
   access_token?: string; // omitted = keep
   clear_access_token?: boolean;
 }

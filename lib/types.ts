@@ -30,6 +30,7 @@ export interface Site {
   // New-API user id, sent as New-Api-User with the access token (newer New-API
   // versions reject user-panel calls without it). Empty = not sent.
   newapi_user_id: string;
+  user_agent: string; // empty = default Windows Codex CLI UA
   sort: number;
   created_at: number;
   updated_at: number;
@@ -70,6 +71,7 @@ export interface ProbeAttemptLog {
   model: string;
   status: number; // HTTP status, 0 = network error / timeout
   outcome: string;
+  user_agent?: string; // absent in older probe records
   ms: number;
   note?: string;
 }
@@ -186,6 +188,7 @@ export interface PublicSite {
   note: string;
   has_access_token: boolean;
   newapi_user_id: string;
+  user_agent: string; // empty = default Windows Codex CLI UA
   sort: number;
   created_at: number;
   updated_at: number;

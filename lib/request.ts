@@ -1,26 +1,20 @@
 import type { Shape } from "./classify";
+import { BROWSER_UA, claudeUserAgent, resolveUserAgent, SDK_UA } from "./user-agent";
 
 // Builds the minimal real request for each endpoint shape. Every probe sends
 // "hi" with the smallest output limit the endpoint accepts, so a genuine
 // success costs ~1-2 output tokens and every failure costs 0.
 
-// Claude Code CLI identity. sub2api (and similar relays) can restrict a group
-// to Claude Code clients: its validator requires a `claude-cli/x.y.z` UA and
-// lets a max_tokens=1 request through without the full system-prompt check.
-// A browser UA is rejected there, which made good Claude keys show 不可用.
-export const DEFAULT_CC_VERSION = "2.1.0";
+// Claude Code-only groups can request this identity as a bounded fallback.
 const CC_SYSTEM = "You are Claude Code, Anthropic's official CLI for Claude.";
 
-export const BROWSER_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const SDK_UA = "OpenAI/Python 1.82.0";
-
-export type UaMode = "native" | "alt";
+export type UaMode = "default" | "claude" | "browser" | "sdk";
 
 export interface ProbeRequestOpts {
   tokens: TokenRung;
   stream: boolean;
   ua: UaMode;
+  userAgent?: string;
   ccVersion: string;
   strict: boolean; // add the full Claude Code header/metadata set
 }
@@ -61,6 +55,7 @@ function applyTokens(body: Record<string, unknown>, t: TokenRung): void {
 }
 
 export function buildProbeRequest(shape: Shape, base: string, key: string, model: string, o: ProbeRequestOpts): { url: string; init: RequestInit; path: string } {
+  const userAgent = o.userAgent?.trim() || (o.ua === "claude" ? claudeUserAgent(o.ccVersion) : o.ua === "browser" ? BROWSER_UA : o.ua === "sdk" ? SDK_UA : resolveUserAgent());
   if (shape === "anthropic") {
     const headers: Record<string, string> = {
       "x-api-key": key,
@@ -68,7 +63,7 @@ export function buildProbeRequest(shape: Shape, base: string, key: string, model
       "anthropic-version": "2023-06-01",
       "Content-Type": "application/json",
       Accept: o.stream ? "text/event-stream" : "application/json",
-      "User-Agent": o.ua === "native" ? `claude-cli/${o.ccVersion} (external, cli)` : BROWSER_UA,
+      "User-Agent": userAgent,
       "x-app": "cli",
     };
     if (o.strict) headers["anthropic-beta"] = "claude-code-20250219";
@@ -92,7 +87,7 @@ export function buildProbeRequest(shape: Shape, base: string, key: string, model
       "x-goog-api-key": key,
       "Content-Type": "application/json",
       Accept: "application/json",
-      "User-Agent": o.ua === "native" ? BROWSER_UA : SDK_UA,
+      "User-Agent": userAgent,
     };
     const body = { contents: [{ role: "user", parts: [{ text: "hi" }] }], generationConfig };
     const path = `/v1beta/models/${id}:${action}`;
@@ -104,7 +99,7 @@ export function buildProbeRequest(shape: Shape, base: string, key: string, model
     Authorization: `Bearer ${key}`,
     "Content-Type": "application/json",
     Accept: o.stream ? "text/event-stream" : "application/json",
-    "User-Agent": o.ua === "native" ? BROWSER_UA : SDK_UA,
+    "User-Agent": userAgent,
   };
   const body: Record<string, unknown> =
     shape === "responses" ? { model, input: "hi", stream: o.stream } : { model, messages: [{ role: "user", content: "hi" }], stream: o.stream };

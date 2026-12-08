@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS sites (
   note           TEXT    NOT NULL DEFAULT '',
   access_token   TEXT    NOT NULL DEFAULT '',       -- New-API 用户「访问令牌」，用于读取锁在登录后的 /api/pricing 与余额
   newapi_user_id TEXT    NOT NULL DEFAULT '',       -- New-API 用户 ID（新版 New-API 用访问令牌时要求 New-Api-User 头）
+  user_agent     TEXT    NOT NULL DEFAULT '',       -- 留空使用默认 Windows Codex CLI UA
   sort           INTEGER NOT NULL DEFAULT 0,
   created_at     INTEGER NOT NULL,
   updated_at     INTEGER NOT NULL

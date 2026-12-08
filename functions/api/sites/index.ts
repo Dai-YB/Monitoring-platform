@@ -1,6 +1,7 @@
 import { loadPublicSites } from "../../../lib/db";
 import { fail, ok, readJson } from "../../../lib/http";
 import type { Env, SiteKind } from "../../../lib/types";
+import { userAgentError } from "../../../lib/user-agent";
 
 const KINDS: SiteKind[] = ["newapi", "sub2api", "openai"];
 
@@ -16,7 +17,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     note?: string;
     access_token?: string;
     newapi_user_id?: string;
+    user_agent?: string;
   }>(request);
+  const uaError = userAgentError(body.user_agent);
+  if (uaError) return fail(uaError);
+  const userAgent = (body.user_agent ?? "").trim();
   const name = (body.name || "").trim();
   const baseUrl = (body.base_url || "").trim();
   const kind = (KINDS.includes(body.kind as SiteKind) ? body.kind : "newapi") as SiteKind;
@@ -30,10 +35,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const now = Math.floor(Date.now() / 1000);
   const res = await env.DB.prepare(
-    `INSERT INTO sites (name, base_url, kind, note, access_token, newapi_user_id, sort, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?7)`,
+    `INSERT INTO sites (name, base_url, kind, note, access_token, newapi_user_id, user_agent, sort, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?8)`,
   )
-    .bind(name, baseUrl, kind, note, accessToken, userId, now)
+    .bind(name, baseUrl, kind, note, accessToken, userId, userAgent, now)
     .run();
 
   return ok({ id: res.meta.last_row_id });

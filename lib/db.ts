@@ -105,6 +105,7 @@ export async function loadPublicSites(env: Env): Promise<PublicSite[]> {
     note: s.note,
     has_access_token: Boolean(s.access_token),
     newapi_user_id: s.newapi_user_id ?? "",
+    user_agent: s.user_agent ?? "",
     sort: s.sort,
     created_at: s.created_at,
     updated_at: s.updated_at,

@@ -11,7 +11,8 @@
     "pages:dev": "npm run build && wrangler pages dev dist",
     "db:init": "wrangler d1 execute relay-monitor --local --file=./migrations/0001_init.sql",
     "db:init:remote": "wrangler d1 execute relay-monitor --remote --file=./migrations/0001_init.sql",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "test": "node --import ./tests/register-ts.mjs --test tests/*.test.mjs"
   },
   "dependencies": {
     "lucide-react": "0.468.0",

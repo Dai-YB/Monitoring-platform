@@ -1,5 +1,6 @@
 import { fail, ok, readJson } from "../../../lib/http";
 import type { Env, Site, SiteKind } from "../../../lib/types";
+import { userAgentError } from "../../../lib/user-agent";
 
 const KINDS: SiteKind[] = ["newapi", "sub2api", "openai"];
 
@@ -17,7 +18,10 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
     access_token?: string;
     clear_access_token?: boolean;
     newapi_user_id?: string;
+    user_agent?: string;
   }>(request);
+  const uaError = userAgentError(body.user_agent);
+  if (uaError) return fail(uaError);
   const name = (body.name || "").trim();
   const baseUrl = (body.base_url || "").trim();
   const kind = (KINDS.includes(body.kind as SiteKind) ? body.kind : "newapi") as SiteKind;
@@ -31,6 +35,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const site = await env.DB.prepare("SELECT * FROM sites WHERE id=?1").bind(id).first<Site>();
   if (!site) return fail("网站不存在", 404);
 
+  const userAgent = body.user_agent === undefined ? (site.user_agent ?? "") : body.user_agent.trim();
   let accessToken = site.access_token;
   if (body.clear_access_token) accessToken = "";
   else if (typeof body.access_token === "string" && body.access_token.trim()) accessToken = body.access_token.trim();
@@ -38,11 +43,11 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const now = Math.floor(Date.now() / 1000);
   const stmts = [
     env.DB.prepare(
-      `UPDATE sites SET name=?2, base_url=?3, kind=?4, note=?5, access_token=?6, newapi_user_id=?7, updated_at=?8 WHERE id=?1`,
-    ).bind(id, name, baseUrl, kind, note, accessToken, userId, now),
+      `UPDATE sites SET name=?2, base_url=?3, kind=?4, note=?5, access_token=?6, newapi_user_id=?7, user_agent=?8, updated_at=?9 WHERE id=?1`,
+    ).bind(id, name, baseUrl, kind, note, accessToken, userId, userAgent, now),
   ];
-  // Results measured against the old endpoint/type no longer describe this site.
-  if (site.base_url !== baseUrl || site.kind !== kind) {
+  // Results measured with the old endpoint/type/UA no longer describe this site.
+  if (site.base_url !== baseUrl || site.kind !== kind || userAgent !== (site.user_agent ?? "")) {
     stmts.push(
       env.DB.prepare("DELETE FROM key_status WHERE key_id IN (SELECT id FROM api_keys WHERE site_id=?1)").bind(id),
       env.DB.prepare("DELETE FROM site_status WHERE site_id=?1").bind(id),

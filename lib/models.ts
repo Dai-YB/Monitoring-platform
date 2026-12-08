@@ -1,14 +1,14 @@
 import { classifyAuthHint, type Classified, type Shape } from "./classify";
 import { httpRequest, readableMessage } from "./net";
 import type { ModelRatio, SiteKind, TestResult } from "./types";
+import { resolveUserAgent } from "./user-agent";
 
 // Model listing, pricing / group ratio, and the choice of probe models.
 
-export const META_UA = "relay-monitor/2.0";
 const META_TIMEOUT_MS = 12000;
 
-function bearer(key: string): Record<string, string> {
-  return { Authorization: `Bearer ${key}`, Accept: "application/json", "User-Agent": META_UA };
+function bearer(key: string, userAgent?: string): Record<string, string> {
+  return { Authorization: `Bearer ${key}`, Accept: "application/json", "User-Agent": resolveUserAgent(userAgent) };
 }
 
 export interface ModelsResult {
@@ -27,12 +27,12 @@ function parseModelIds(body: any): string[] {
 
 // GET /v1/models. Bearer first (New-API / sub2api / OpenAI); a pure Anthropic
 // proxy only takes x-api-key, so a 401 is retried that way before we believe it.
-export async function fetchModels(base: string, key: string): Promise<ModelsResult> {
-  let r = await httpRequest(`${base}/v1/models`, { method: "GET", headers: bearer(key) }, { timeoutMs: META_TIMEOUT_MS });
+export async function fetchModels(base: string, key: string, userAgent?: string): Promise<ModelsResult> {
+  let r = await httpRequest(`${base}/v1/models`, { method: "GET", headers: bearer(key, userAgent) }, { timeoutMs: META_TIMEOUT_MS });
   if (r.status === 401) {
     const alt = await httpRequest(
       `${base}/v1/models`,
-      { method: "GET", headers: { ...bearer(key), "x-api-key": key, "anthropic-version": "2023-06-01" } },
+      { method: "GET", headers: { ...bearer(key, userAgent), "x-api-key": key, "anthropic-version": "2023-06-01" } },
       { timeoutMs: META_TIMEOUT_MS },
     );
     if (alt.ok) r = alt;
@@ -53,8 +53,8 @@ export interface PricingResult {
 
 // New-API user-panel routes take the access token in a raw Authorization header
 // (some forks want Bearer); newer versions also require New-Api-User = user id.
-export async function fetchWithUserToken(url: string, token: string, userId = "") {
-  const base: Record<string, string> = { Accept: "application/json", "User-Agent": META_UA };
+export async function fetchWithUserToken(url: string, token: string, userId = "", userAgent?: string) {
+  const base: Record<string, string> = { Accept: "application/json", "User-Agent": resolveUserAgent(userAgent) };
   if (userId) base["New-Api-User"] = userId;
   let r = await httpRequest(url, { method: "GET", headers: { ...base, Authorization: token } }, { timeoutMs: META_TIMEOUT_MS });
   if (r.status === 401 || r.status === 403) {
@@ -65,11 +65,11 @@ export async function fetchWithUserToken(url: string, token: string, userId = ""
 
 // New-API GET /api/pricing: per-model ratios + a group_ratio map. Some stations
 // put it behind login; the site's access token reads it there.
-async function fetchNewApiPricing(base: string, key: string, groupName: string, accessToken: string, userId: string): Promise<PricingResult> {
+async function fetchNewApiPricing(base: string, key: string, groupName: string, accessToken: string, userId: string, userAgent?: string): Promise<PricingResult> {
   const url = `${base}/api/pricing`;
   const r = accessToken
-    ? await fetchWithUserToken(url, accessToken, userId)
-    : await httpRequest(url, { method: "GET", headers: bearer(key) }, { timeoutMs: META_TIMEOUT_MS });
+    ? await fetchWithUserToken(url, accessToken, userId, userAgent)
+    : await httpRequest(url, { method: "GET", headers: bearer(key, userAgent) }, { timeoutMs: META_TIMEOUT_MS });
   const body = r.body;
   if (!r.ok || !body || typeof body !== "object") return { groupRatio: null, ratios: [], source: "none" };
 
@@ -99,8 +99,8 @@ async function fetchNewApiPricing(base: string, key: string, groupName: string, 
 }
 
 // sub2api GET /v1/sub2api/billing: the multiplier effective for this key.
-async function fetchSub2ApiBilling(base: string, key: string): Promise<PricingResult> {
-  const r = await httpRequest(`${base}/v1/sub2api/billing`, { method: "GET", headers: bearer(key) }, { timeoutMs: META_TIMEOUT_MS });
+async function fetchSub2ApiBilling(base: string, key: string, userAgent?: string): Promise<PricingResult> {
+  const r = await httpRequest(`${base}/v1/sub2api/billing`, { method: "GET", headers: bearer(key, userAgent) }, { timeoutMs: META_TIMEOUT_MS });
   const b = r.body;
   if (!r.ok || !b || typeof b !== "object") return { groupRatio: null, ratios: [], source: "none" };
   const ratio =
@@ -121,10 +121,11 @@ export async function fetchPricing(
   groupName: string,
   accessToken: string,
   userId: string,
+  userAgent?: string,
 ): Promise<PricingResult> {
   if (kind === "openai") return { groupRatio: null, ratios: [], source: "none" };
-  if (kind === "sub2api") return fetchSub2ApiBilling(base, key);
-  return fetchNewApiPricing(base, key, groupName, accessToken, userId);
+  if (kind === "sub2api") return fetchSub2ApiBilling(base, key, userAgent);
+  return fetchNewApiPricing(base, key, groupName, accessToken, userId, userAgent);
 }
 
 // ---- Probe model selection ---------------------------------------------------

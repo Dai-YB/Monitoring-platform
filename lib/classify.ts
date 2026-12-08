@@ -17,6 +17,7 @@ export type Outcome =
   | "stream" // the endpoint only accepts stream:true → retry streaming
   | "ccVersion" // Claude Code version gate → retry with the version it asks for
   | "ccOnly" // the group only admits Claude Code clients
+  | "codexOnly" // Codex client/version gate; another generic UA cannot establish access
   | "rateLimited" // 429 / saturated / concurrency → inconclusive
   | "blocked" // WAF / Cloudflare challenge / IP restriction → inconclusive
   | "upstream" // 5xx from the station: this model's channel failed → try another model
@@ -28,7 +29,7 @@ export interface Classified {
   outcome: Outcome;
   message: string;
   version?: string; // ccVersion: the version the gate asks for
-  uaFixable?: boolean; // blocked: a bot filter that a different User-Agent may pass
+  uaFixable?: boolean; // blocked: explicit client/UA restriction or a plain non-challenge block
 }
 
 const RE_DRAINED =
@@ -43,7 +44,7 @@ const RE_MODEL =
   /model[\s_-]*(not[\s_-]*found|does[\s_-]*not[\s_-]*exist|not[\s_-]*(supported|available|allowed|permitted|enabled)|is[\s_-]*not[\s_-]*(supported|available|allowed)|unavailable)|(no|not)[\s_-]*(available|permission|access)[\s_-]*(channel|model)|no[\s_-]*(permission|access)[\s_-]*(to|for)[\s_-]*(the[\s_-]*)?model|unsupported[\s_-]*model|invalid[\s_-]*model|unknown[\s_-]*model|model_not_found|model[\s:]+['"`]?[\w.\-/:]+['"`]?[\s,]*(is[\s_-]*)?(not|does not|unsupported|unavailable)|无可用渠道|没有可用.{0,4}渠道|渠道.{0,6}(不可用|不存在|已禁用)|模型.{0,10}(不存在|不支持|不可用|无权|未开放|未启用|不允许|下线)|(无权|不允许|不支持).{0,8}模型|分组.{0,12}(模型|渠道).{0,6}(不可用|不存在)/i;
 const RE_NO_ACCOUNTS = /no available accounts?|暂无可用账号|没有可用账号|无可用账号/i;
 const RE_ENDPOINT =
-  /invalid url|unknown (url|endpoint|route|path)|no route|route not found|endpoint not (found|supported)|unsupported (endpoint|path|api)|page not found|cannot (post|get) \/|not found: \/|接口不存在|不支持(该|此)?(接口|端点|路径)|路由不存在/i;
+  /invalid url|unknown (url|endpoint|route|path)|no route|route not found|endpoint not (found|supported)|unsupported (endpoint|path|api)|page not found|cannot (post|get) \/|not found: \/|接口不存在|不支持(该|此)?(接口|端点|路径)|路由不存在|已停用.{0,60}(接口|chat\/completions)|(?:use|改用).{0,30}\/v1\/responses/i;
 const RE_PARAM_TOKENS = /max_tokens|max_completion_tokens|max_output_tokens|maxoutputtokens|max tokens/i;
 const RE_PARAM_BAD = /unsupported|not supported|invalid|unknown|unrecognized|not allowed|must be|at least|greater than|minimum|too small|expected|不支持|无效|必须|至少|不能/i;
 const RE_STREAM_REQ =
@@ -51,6 +52,10 @@ const RE_STREAM_REQ =
 const RE_CC_VERSION = /claude[\s-]*code.{0,60}version|version.{0,40}claude[\s-]*code|@anthropic-ai\/claude-code/i;
 const RE_CC_ONLY =
   /only (allows?|accepts?|supports?) claude[\s-]*code|claude[\s-]*code (clients? )?only|only .{0,20}claude[\s-]*code client|authorized for use with claude[\s-]*code|(仅|只)(允许|支持).{0,6}claude[\s-]*code|非\s*claude[\s-]*code/i;
+const RE_CODEX_ONLY =
+  /only (?:allows?|accepts?|supports?).{0,30}codex|only codex(?: cli)? (?:official )?clients?|codex.{0,30}(?:clients? only|official clients|version.{0,50}(?:minimum|maximum|required|allowed))|(?:仅|只)(?:允许|支持|接受).{0,20}codex|codex.{0,20}(?:官方客户端|客户端.{0,10}限制|版本.{0,20}(?:最低|最高|要求|不支持))/i;
+const RE_UA_REJECT =
+  /(?:user[\s_-]*agent|\bua\b).{0,80}(?:not[\s_-]*(?:allowed|supported|permitted)|unsupported|invalid|denied|forbidden|blocked|required|only|不支持|不允许|禁止|无效|不合法|限制|必须)|(?:unsupported|invalid|missing|disallowed|forbidden)[\s_-]*(?:user[\s_-]*agent|client)|client[\s_-]*(?:is[\s_-]*)?(?:not[\s_-]*(?:allowed|supported|permitted)|unsupported|forbidden|restricted)|(?:only|must use|please use).{0,50}(?:codex|clients?)|(?:仅|只)(?:允许|支持|接受).{0,30}(?:客户端|codex)|客户端.{0,30}(?:不支持|不允许|禁止|无效|不合法|限制)/i;
 const RE_AUTH_ABUSE = /too many invalid auth|invalid_auth_rate_limited|认证失败次数过多/i;
 const RE_RATE =
   /rate[\s_-]*limit|too many requests|concurren|overloaded|saturat|capacity|busy|try again later|retry later|请稍后|限流|频率|并发|负载已满|饱和|繁忙|过载|速率|排队/i;
@@ -68,12 +73,12 @@ function wantedVersion(text: string): string | undefined {
 export function classifyError(status: number, code: string, msg: string, r: HttpResult): Classified {
   if (typeof r.body === "string" && isHtml(r.text)) {
     if (isChallenge(r) || status === 403) {
-      return { outcome: "blocked", message: "被站点防护拦截（Cloudflare/WAF 挑战页）", uaFixable: !r.headers?.get("cf-mitigated") };
+      return { outcome: "blocked", message: "被站点防护拦截（Cloudflare/WAF 挑战页）", uaFixable: !isChallenge(r) };
     }
     if (status === 200 || status === 404 || status === 405) return { outcome: "endpoint", message: `该接口不存在（HTTP ${status} 返回网页）` };
     return { outcome: status >= 500 ? "upstream" : "other", message: readableMessage(r) };
   }
-  const text = `${code} ${msg}`.trim();
+  const text = `${code} ${msg}`.trim() || (typeof r.body === "string" && !r.sse ? r.text.slice(0, 1000) : "");
   const display = (msg || code || readableMessage(r)).slice(0, 300);
 
   if (RE_AUTH_ABUSE.test(text)) return { outcome: "blocked", message: "上游因认证失败次数过多临时封禁了检测 IP，请稍后再测" };
@@ -81,6 +86,8 @@ export function classifyError(status: number, code: string, msg: string, r: Http
   if (RE_CC_VERSION.test(text) && /version|版本/i.test(text)) return { outcome: "ccVersion", message: display, version: wantedVersion(text) };
   if (RE_CC_ONLY.test(text)) return { outcome: "ccOnly", message: display };
   if (RE_IP_BLOCK.test(text)) return { outcome: "blocked", message: `IP/地区受限：${display}` };
+  if (RE_CODEX_ONLY.test(text)) return { outcome: "codexOnly", message: display };
+  if (RE_UA_REJECT.test(text)) return { outcome: "blocked", message: `客户端/User-Agent 受限：${display}`, uaFixable: true };
   if ((status === 400 || status === 422) && RE_PARAM_TOKENS.test(text) && RE_PARAM_BAD.test(text)) return { outcome: "param", message: display };
   if ((status === 400 || status === 422) && RE_STREAM_REQ.test(text)) return { outcome: "stream", message: display };
   if (RE_KEY_DEAD.test(text)) return { outcome: "dead", message: display };
