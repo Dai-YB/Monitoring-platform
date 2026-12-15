@@ -1,10 +1,6 @@
 import type { Shape } from "./classify";
 import { BROWSER_UA, claudeUserAgent, resolveUserAgent, SDK_UA } from "./user-agent";
 
-// Builds the minimal real request for each endpoint shape. Every probe sends
-// "hi" with the smallest output limit the endpoint accepts, so a genuine
-// success costs ~1-2 output tokens and every failure costs 0.
-
 // Claude Code-only groups can request this identity as a bounded fallback.
 const CC_SYSTEM = "You are Claude Code, Anthropic's official CLI for Claude.";
 
@@ -12,7 +8,6 @@ export type UaMode = "default" | "claude" | "browser" | "sdk";
 
 export interface ProbeRequestOpts {
   tokens: TokenRung;
-  stream: boolean;
   ua: UaMode;
   userAgent?: string;
   ccVersion: string;
@@ -21,7 +16,6 @@ export interface ProbeRequestOpts {
 
 export type TokenRung =
   | { param: "max_tokens"; value: number }
-  | { param: "max_completion_tokens"; value: number }
   | { param: "max_output_tokens"; value: number }
   | { param: "maxOutputTokens"; value: number }
   | { param: "none" };
@@ -31,11 +25,6 @@ export const TOKEN_LADDER: Record<Shape, TokenRung[]> = {
   anthropic: [
     { param: "max_tokens", value: 1 },
     { param: "max_tokens", value: 16 },
-  ],
-  openai: [
-    { param: "max_tokens", value: 1 },
-    { param: "max_completion_tokens", value: 16 },
-    { param: "none" },
   ],
   responses: [{ param: "max_output_tokens", value: 16 }, { param: "none" }],
   gemini: [
@@ -50,59 +39,38 @@ function randomHex(bytes: number): string {
   return Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function applyTokens(body: Record<string, unknown>, t: TokenRung): void {
-  if (t.param !== "none" && t.param !== "maxOutputTokens") body[t.param] = t.value;
-}
-
+// Every generation probe requests SSE, including parameter and client retries.
 export function buildProbeRequest(shape: Shape, base: string, key: string, model: string, o: ProbeRequestOpts): { url: string; init: RequestInit; path: string } {
-  const userAgent = o.userAgent?.trim() || (o.ua === "claude" ? claudeUserAgent(o.ccVersion) : o.ua === "browser" ? BROWSER_UA : o.ua === "sdk" ? SDK_UA : resolveUserAgent());
-  if (shape === "anthropic") {
-    const headers: Record<string, string> = {
-      "x-api-key": key,
-      Authorization: `Bearer ${key}`,
-      "anthropic-version": "2023-06-01",
-      "Content-Type": "application/json",
-      Accept: o.stream ? "text/event-stream" : "application/json",
-      "User-Agent": userAgent,
-      "x-app": "cli",
-    };
-    if (o.strict) headers["anthropic-beta"] = "claude-code-20250219";
-    const body: Record<string, unknown> = {
-      model,
-      messages: [{ role: "user", content: "hi" }],
-      system: [{ type: "text", text: CC_SYSTEM }],
-      stream: o.stream,
-    };
-    applyTokens(body, o.tokens);
-    if (o.strict) body.metadata = { user_id: `user_${randomHex(32)}_account__session_${crypto.randomUUID()}` };
-    return { url: `${base}/v1/messages`, path: "/v1/messages", init: { method: "POST", headers, body: JSON.stringify(body) } };
-  }
-
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "text/event-stream",
+    "User-Agent": o.userAgent?.trim() || (o.ua === "claude" ? claudeUserAgent(o.ccVersion) : o.ua === "browser" ? BROWSER_UA : o.ua === "sdk" ? SDK_UA : resolveUserAgent()),
+  };
   if (shape === "gemini") {
     const id = model.replace(/^models\//, "");
-    const action = o.stream ? "streamGenerateContent?alt=sse" : "generateContent";
-    const generationConfig: Record<string, unknown> = {};
-    if (o.tokens.param === "maxOutputTokens") generationConfig.maxOutputTokens = o.tokens.value;
-    const headers = {
-      "x-goog-api-key": key,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      "User-Agent": userAgent,
-    };
+    const generationConfig = o.tokens.param === "maxOutputTokens" ? { maxOutputTokens: o.tokens.value } : {};
+    headers["x-goog-api-key"] = key;
     const body = { contents: [{ role: "user", parts: [{ text: "hi" }] }], generationConfig };
-    const path = `/v1beta/models/${id}:${action}`;
-    return { url: `${base}${path}`, path: `/v1beta/models/…:${o.stream ? "streamGenerateContent" : "generateContent"}`, init: { method: "POST", headers, body: JSON.stringify(body) } };
+    const url = `${base}/v1beta/models/${id}:streamGenerateContent?alt=sse`;
+    return { url, path: "/v1beta/models/…:streamGenerateContent", init: { method: "POST", headers, body: JSON.stringify(body) } };
   }
 
-  const path = shape === "responses" ? "/v1/responses" : "/v1/chat/completions";
-  const headers = {
-    Authorization: `Bearer ${key}`,
-    "Content-Type": "application/json",
-    Accept: o.stream ? "text/event-stream" : "application/json",
-    "User-Agent": userAgent,
-  };
-  const body: Record<string, unknown> =
-    shape === "responses" ? { model, input: "hi", stream: o.stream } : { model, messages: [{ role: "user", content: "hi" }], stream: o.stream };
-  applyTokens(body, o.tokens);
+  headers.Authorization = `Bearer ${key}`;
+  const path = shape === "anthropic" ? "/v1/messages" : "/v1/responses";
+  const body: Record<string, unknown> = { model, stream: true };
+  if (shape === "anthropic") {
+    headers["x-api-key"] = key;
+    headers["anthropic-version"] = "2023-06-01";
+    headers["x-app"] = "cli";
+    body.messages = [{ role: "user", content: "hi" }];
+    body.system = [{ type: "text", text: CC_SYSTEM }];
+    if (o.strict) {
+      headers["anthropic-beta"] = "claude-code-20250219";
+      body.metadata = { user_id: `user_${randomHex(32)}_account__session_${crypto.randomUUID()}` };
+    }
+  } else {
+    body.input = "hi";
+  }
+  if (o.tokens.param !== "none" && o.tokens.param !== "maxOutputTokens") body[o.tokens.param] = o.tokens.value;
   return { url: `${base}${path}`, path, init: { method: "POST", headers, body: JSON.stringify(body) } };
 }

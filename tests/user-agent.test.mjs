@@ -19,7 +19,6 @@ const site = (kind, user_agent = "") => ({ kind, user_agent, base_url: BASE, acc
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const failure = (message, status = 403) => json({ error: { message } }, status);
 const completion = (shape) => ({
-  openai: { choices: [{ message: { role: "assistant", content: "Hi" } }] },
   responses: { object: "response", output_text: "Hi", status: "completed" },
   anthropic: { type: "message", content: [{ type: "text", text: "Hi" }] },
   gemini: { candidates: [{ content: { parts: [{ text: "Hi" }] } }] },
@@ -76,16 +75,20 @@ test("HTTP helper sends the Codex Windows UA over a real local connection", asyn
   assert.equal(r.body.ua, DEFAULT_USER_AGENT);
 });
 
-for (const shape of ["openai", "responses", "anthropic", "gemini"]) {
-  test(`${shape}: default UA on streaming and non-streaming requests`, () => {
-    for (const stream of [false, true]) {
-      const req = buildProbeRequest(shape, BASE, KEY, "test-model", { tokens: TOKEN_LADDER[shape][0], stream, ua: "default", ccVersion: DEFAULT_CC_VERSION, strict: false });
-      assert.equal(new Headers(req.init.headers).get("user-agent"), DEFAULT_USER_AGENT);
+for (const shape of ["responses", "anthropic", "gemini"]) {
+  test(`${shape}: all token limits use streaming and the default UA`, () => {
+    for (const tokens of TOKEN_LADDER[shape]) {
+      const req = buildProbeRequest(shape, BASE, KEY, "test-model", { tokens, ua: "default", ccVersion: DEFAULT_CC_VERSION, strict: false });
+      const headers = new Headers(req.init.headers);
+      assert.equal(headers.get("user-agent"), DEFAULT_USER_AGENT);
+      assert.equal(headers.get("accept"), "text/event-stream");
+      if (shape === "gemini") assert.equal(req.url, `${BASE}/v1beta/models/test-model:streamGenerateContent?alt=sse`);
+      else assert.equal(JSON.parse(req.init.body).stream, true);
     }
   });
   test(`${shape}: explicit UA overrides every compatibility mode`, () => {
     for (const ua of ["default", "claude", "browser", "sdk"]) {
-      const req = buildProbeRequest(shape, BASE, KEY, "test-model", { tokens: TOKEN_LADDER[shape][0], stream: true, ua, ccVersion: "9.9.9", strict: true, userAgent: CUSTOM });
+      const req = buildProbeRequest(shape, BASE, KEY, "test-model", { tokens: TOKEN_LADDER[shape][0], ua, ccVersion: "9.9.9", strict: true, userAgent: CUSTOM });
       assert.equal(new Headers(req.init.headers).get("user-agent"), CUSTOM);
     }
   });
@@ -100,7 +103,7 @@ for (const status of [400, 401, 403]) {
   for (const message of ["User-Agent is not allowed", "unsupported_client", "This client is not allowed", "invalid user agent", "该客户端不支持", "User-Agent 不合法"]) {
     test(`${status} ${message}: client gate is inconclusive, not key rejection`, () => {
       const r = result(message, status);
-      const c = classifyResponse("openai", r);
+      const c = classifyResponse("responses", r);
       assert.equal(c.outcome, "blocked");
       assert.equal(c.uaFixable, true);
       assert.equal(classifyAuthHint(r), null);
@@ -110,13 +113,13 @@ for (const status of [400, 401, 403]) {
 
 test("plain-text UA rejections are recognized before generic HTTP 403", () => {
   const r = { ...result(""), body: "User-Agent not allowed", text: "User-Agent not allowed" };
-  assert.equal(classifyResponse("openai", r).outcome, "blocked");
+  assert.equal(classifyResponse("responses", r).outcome, "blocked");
 });
 
 test("real authentication rejection remains dead and IP restrictions never rotate UA", () => {
-  assert.equal(classifyResponse("openai", result("Invalid API key", 401)).outcome, "dead");
+  assert.equal(classifyResponse("responses", result("Invalid API key", 401)).outcome, "dead");
   assert.equal(classifyAuthHint(result("Invalid API key", 401)).outcome, "dead");
-  const c = classifyResponse("openai", result("Your IP is not allowed; User-Agent invalid"));
+  const c = classifyResponse("responses", result("Your IP is not allowed; User-Agent invalid"));
   assert.equal(c.outcome, "blocked");
   assert.notEqual(c.uaFixable, true);
 });
@@ -124,15 +127,15 @@ test("real authentication rejection remains dead and IP restrictions never rotat
 test("Cloudflare challenge does not trigger UA fallback", async (t) => {
   const calls = mockFetch(t, () => new Response("<html>Just a moment challenge-platform captcha</html>", { status: 403 }));
   const runner = new ProbeRunner(BASE, KEY, Date.now() + 45000, 16);
-  const r = await runner.combo("openai", "gpt-4o-mini");
+  const r = await runner.combo("responses", "gpt-4o-mini");
   assert.equal(r.c.outcome, "blocked");
   assert.equal(calls.length, 1);
 });
 
 test("default mode falls back only on client rejection and logs each actual UA", async (t) => {
-  const calls = mockFetch(t, (c) => c.headers.get("user-agent") === SDK_UA ? json(completion("openai")) : failure("User-Agent not allowed"));
+  const calls = mockFetch(t, (c) => c.headers.get("user-agent") === SDK_UA ? json(completion("responses")) : failure("User-Agent not allowed"));
   const runner = new ProbeRunner(BASE, KEY, Date.now() + 45000, 16);
-  assert.equal((await runner.combo("openai", "gpt-4o-mini")).c.outcome, "ok");
+  assert.equal((await runner.combo("responses", "gpt-4o-mini")).c.outcome, "ok");
   assert.deepEqual(calls.map((c) => c.headers.get("user-agent")), [DEFAULT_USER_AGENT, BROWSER_UA, SDK_UA]);
   assert.deepEqual(runner.attempts.map((a) => a.user_agent), [DEFAULT_USER_AGENT, BROWSER_UA, SDK_UA]);
 });
@@ -140,7 +143,7 @@ test("default mode falls back only on client rejection and logs each actual UA",
 test("custom UA never rotates on a client rejection", async (t) => {
   const calls = mockFetch(t, () => failure("User-Agent not allowed"));
   const runner = new ProbeRunner(BASE, KEY, Date.now() + 45000, 16, CUSTOM);
-  assert.equal((await runner.combo("openai", "gpt-4o-mini")).c.outcome, "blocked");
+  assert.equal((await runner.combo("responses", "gpt-4o-mini")).c.outcome, "blocked");
   assert.equal(calls.length, 1);
   assertUa(calls, CUSTOM);
 });
@@ -148,7 +151,7 @@ test("custom UA never rotates on a client rejection", async (t) => {
 test("client fallback observes the existing global call budget", async (t) => {
   const calls = mockFetch(t, () => failure("User-Agent not allowed"));
   const runner = new ProbeRunner(BASE, KEY, Date.now() + 45000, 1);
-  await runner.combo("openai", "gpt-4o-mini");
+  await runner.combo("responses", "gpt-4o-mini");
   assert.equal(calls.length, 1);
 });
 
@@ -176,15 +179,43 @@ for (const message of ["Only Claude Code clients are allowed", "Claude Code vers
   });
 }
 
-test("custom UA survives parameter and streaming retries", async (t) => {
-  const calls = mockFetch(t, (_c, n) => n === 1 ? failure("max_tokens is not supported", 400) : n === 2 ? failure("stream must be true", 400) : new Response('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n', { headers: { "content-type": "text/event-stream" } }));
+test("custom UA and streaming survive a Responses parameter retry", async (t) => {
+  const calls = mockFetch(t, (_c, n) => n === 1 ? failure("max_output_tokens is not supported", 400) : new Response('data: {"type":"response.output_text.delta","delta":"Hi"}\n\n', { headers: { "content-type": "text/event-stream" } }));
   const runner = new ProbeRunner(BASE, KEY, Date.now() + 45000, 16, CUSTOM);
-  assert.equal((await runner.combo("openai", "gpt-4o-mini")).c.outcome, "ok");
-  assert.equal(calls.length, 3);
-  assert.equal(calls[1].body.max_completion_tokens, 16);
-  assert.equal(calls[2].body.stream, true);
+  assert.equal((await runner.combo("responses", "gpt-4o-mini")).c.outcome, "ok");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.max_output_tokens, 16);
+  assert.equal(calls[1].body.max_output_tokens, undefined);
+  for (const c of calls) {
+    assert.equal(c.path, "/v1/responses");
+    assert.equal(c.body.input, "hi");
+    assert.equal(c.body.stream, true);
+    assert.equal(c.headers.get("accept"), "text/event-stream");
+  }
   assertUa(calls, CUSTOM);
 });
+
+for (const [model, route, event] of [
+  ["claude-haiku-4-5", "/v1/messages", { type: "content_block_delta", delta: { type: "text_delta", text: "Hi" } }],
+  ["gemini-2.5-flash", "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse", completion("gemini")],
+]) {
+  for (const fallback of [false, true]) {
+    test(`${model} streams over ${fallback ? "Responses after a native failure" : "its native endpoint"}`, async (t) => {
+      const calls = mockFetch(t, (_c, n) => {
+        if (fallback && n === 1) return failure("Endpoint not found", 404);
+        const data = fallback ? { type: "response.output_text.delta", delta: "Hi" } : event;
+        return new Response(`data: ${JSON.stringify(data)}\n\n`, { headers: { "content-type": "text/event-stream" } });
+      });
+      const r = await probeKey(BASE, KEY, { models: [model], ratios: [], preferred: [], hint: null });
+      assert.equal(r.state, "ok");
+      assert.deepEqual(calls.map((c) => c.url), fallback ? [BASE + route, BASE + "/v1/responses"] : [BASE + route]);
+      for (const c of calls) {
+        assert.equal(c.headers.get("accept"), "text/event-stream");
+        if (!c.path.startsWith("/v1beta/")) assert.equal(c.body.stream, true);
+      }
+    });
+  }
+}
 
 test("a successful models response alone never counts as a live key", async (t) => {
   mockFetch(t, () => json({ data: [{ id: "gpt-4o-mini" }] }));
@@ -215,7 +246,6 @@ for (const userAgent of ["", CUSTOM]) {
         if (c.path === "/v1/usage") return json({ balance: 10, model_stats: [{ model: "gpt-4o-mini", requests: 1 }] });
         if (c.path === "/v1/dashboard/billing/subscription") return json({ hard_limit_usd: 10 });
         if (c.path === "/v1/dashboard/billing/usage") return json({ total_usage: 100 });
-        if (c.path === "/v1/chat/completions") return json(completion("openai"));
         if (c.path === "/v1/responses") return json(completion("responses"));
         throw new Error(`Unexpected path ${c.path}`);
       });

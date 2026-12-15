@@ -89,14 +89,15 @@ export async function httpRequest(url: string, init: RequestInit, opts: HttpOpti
     const latency = Date.now() - start;
     const ctype = res.headers.get("content-type") || "";
     const sseHeader = ctype.includes("text/event-stream");
-    const text = await readCapped(res, opts.maxBytes ?? DEFAULT_MAX_BYTES, sseHeader ? opts.stopEarly : undefined);
-    // Some relays stream SSE under a JSON content-type; detect by shape too.
+    // Relays may label SSE as JSON or return a JSON rejection under an SSE header.
+    const text = await readCapped(res, opts.maxBytes ?? DEFAULT_MAX_BYTES, opts.stopEarly);
     const primaryError = leadingJsonError(text);
-    const sse = !primaryError && (sseHeader || /^\s*(data:|event:|:)/.test(text));
+    let sse = !primaryError && (sseHeader || /^\s*(data:|event:|:)/.test(text));
     let body: any = primaryError ?? text;
-    if (!sse && !primaryError) {
+    if (!primaryError && (!sse || /^\s*\{/.test(text))) {
       try {
         body = text ? JSON.parse(text) : null;
+        sse = false;
       } catch {
         body = text;
       }

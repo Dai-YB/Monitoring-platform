@@ -21,10 +21,6 @@ export function resolveUserAgent(value?: string): string {
   return value?.trim() || DEFAULT_USER_AGENT;
 }
 
-export function isCodexUserAgent(value?: string): boolean {
-  return /^codex_cli_rs\//i.test(resolveUserAgent(value));
-}
-
 export function withUserAgent(headers?: HeadersInit): Headers {
   const result = new Headers(headers);
   if (!result.get("User-Agent")?.trim()) result.set("User-Agent", DEFAULT_USER_AGENT);

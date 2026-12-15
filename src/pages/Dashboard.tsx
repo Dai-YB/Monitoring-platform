@@ -251,7 +251,7 @@ export function Dashboard({ edit, onEditChange, onLogout }: { edit: boolean; onE
             ))}
           </div>
         )}
-        <p className="pb-4 pt-2 text-center text-[11px] text-dark-600">测活 = 用最便宜的模型发一次真实 "hi" 请求（max_tokens=1），只有真正返回补全才算可用</p>
+        <p className="pb-4 pt-2 text-center text-[11px] text-dark-600">测活会向模型发送流式 “hi” 请求，收到有效输出才判定为可用</p>
       </main>
 
       {siteModal && <SiteFormModal site={siteModal.site} onClose={() => setSiteModal(null)} onSubmit={saveSite} />}

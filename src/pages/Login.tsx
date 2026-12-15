@@ -4,7 +4,7 @@ import { api } from "../api";
 import { Backdrop, BrandMark } from "../components/Backdrop";
 
 const FEATURES = [
-  { icon: Activity, title: "真实请求测活", desc: "最便宜模型发一次真实请求，只有真正返回补全才算可用" },
+  { icon: Activity, title: "真实请求测活", desc: "向模型发送流式请求，收到有效输出才判定为可用" },
   { icon: Layers, title: "分组倍率", desc: "New-API / sub2api 分组倍率与模型倍率一目了然" },
   { icon: Wallet, title: "账户余额", desc: "网站级余额，可用在前、余额从高到低排序" },
   { icon: CalendarCheck, title: "每日自动测活", desc: "每天首次打开自动测一遍，多设备不重复" },

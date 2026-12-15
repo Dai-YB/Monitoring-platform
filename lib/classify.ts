@@ -5,7 +5,7 @@ import { errorParts, isChallenge, isHtml, readableMessage, type HttpResult } fro
 // noise (wrong model pick, wrong endpoint shape, a WAF page, a timeout) must
 // never be reported as "the key is dead".
 
-export type Shape = "anthropic" | "openai" | "responses" | "gemini";
+export type Shape = "anthropic" | "responses" | "gemini";
 
 export type Outcome =
   | "ok"
@@ -14,7 +14,7 @@ export type Outcome =
   | "modelIssue" // this model/channel is not available for the key → try another model
   | "endpoint" // this endpoint shape is not served → try another shape
   | "param" // a request parameter was rejected (max_tokens …) → adapt and retry
-  | "stream" // the endpoint only accepts stream:true → retry streaming
+  | "stream" // upstream rejected a request that already asked for SSE
   | "ccVersion" // Claude Code version gate → retry with the version it asks for
   | "ccOnly" // the group only admits Claude Code clients
   | "codexOnly" // Codex client/version gate; another generic UA cannot establish access
@@ -116,10 +116,6 @@ function classifyNetwork(r: HttpResult): Classified {
 
 function contentText(shape: Shape, body: any): string {
   try {
-    if (shape === "openai") {
-      const m = body.choices?.[0]?.message ?? body.choices?.[0]?.delta;
-      return typeof m?.content === "string" ? m.content : "";
-    }
     if (shape === "anthropic") {
       return Array.isArray(body.content) ? body.content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("") : "";
     }
@@ -140,7 +136,6 @@ function contentText(shape: Shape, body: any): string {
 
 function completionShape(shape: Shape, body: any): boolean {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-  if (shape === "openai") return !body.error && Array.isArray(body.choices) && body.choices.length > 0;
   if (shape === "anthropic") return body.type !== "error" && !body.error && (body.type === "message" || Array.isArray(body.content));
   if (shape === "responses") return (body.object === "response" || Array.isArray(body.output)) && body.status !== "failed" && !body.error;
   return !body.error && Array.isArray(body.candidates) && body.candidates.length > 0;
@@ -151,6 +146,7 @@ export function sseVerdict(text: string): { kind: "ok" | "error" | "none"; code:
   let eventName = "";
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
+    if (!line) eventName = "";
     if (line.startsWith("event:")) {
       eventName = line.slice(6).trim();
       continue;
@@ -164,20 +160,23 @@ export function sseVerdict(text: string): { kind: "ok" | "error" | "none"; code:
     } catch {
       continue;
     }
-    const t: string = typeof j?.type === "string" ? j.type : eventName;
-    if (t === "error" || t === "response.failed" || t === "response.error" || (j?.error && !j?.choices)) {
+    if (!j || typeof j !== "object") continue;
+    const t: string = typeof j.type === "string" ? j.type : eventName;
+    if (eventName === "error" || t === "error" || t === "response.failed" || t === "response.error" || j.error || j.response?.error) {
       const { code, message } = errorParts({ error: j?.response?.error ?? j?.error ?? j });
       return { kind: "error", code, message: message || code || "流式响应返回错误" };
     }
-    if (t === "ping") continue;
-    if (Array.isArray(j?.choices) && j.choices.length) return { kind: "ok", code: "", message: "" };
-    if (t === "content_block_start" || t === "content_block_delta" || t === "message_delta" || t === "message_stop") {
-      return { kind: "ok", code: "", message: "" };
-    }
-    if (t.startsWith("response.output") || t.startsWith("response.content_part") || t === "response.completed") {
-      return { kind: "ok", code: "", message: "" };
-    }
-    if (Array.isArray(j?.candidates) && j.candidates.length) return { kind: "ok", code: "", message: "" };
+    // Empty item/block headers often precede an upstream failure.
+    let output = "";
+    if (t === "response.output_text.delta") output = j.delta;
+    else if (t === "response.output_text.done") output = j.text;
+    else if (t === "response.content_part.done") output = j.part?.text;
+    else if (t === "response.output_item.done") output = contentText("responses", { output: [j.item] });
+    else if (t === "response.completed" || t === "response.incomplete") output = contentText("responses", j.response ?? j);
+    else if (t === "content_block_start") output = j.content_block?.text;
+    else if (t === "content_block_delta") output = j.delta?.text;
+    else if (j?.candidates) output = contentText("gemini", j);
+    if (typeof output === "string" && output.trim()) return { kind: "ok", code: "", message: "" };
   }
   return { kind: "none", code: "", message: "" };
 }

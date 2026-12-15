@@ -148,10 +148,10 @@ export function modelFamily(model: string): string {
 // Which request shapes to try for a model, in order.
 export function shapesFor(model: string): Shape[] {
   const f = modelFamily(model);
-  if (f === "claude") return ["anthropic", "openai"];
-  if (f === "openai") return ["openai", "responses"];
-  if (f === "gemini") return ["openai", "gemini"];
-  return ["openai", "anthropic"];
+  if (f === "claude") return ["anthropic", "responses"];
+  if (f === "openai") return ["responses"];
+  if (f === "gemini") return ["gemini", "responses"];
+  return ["responses", "anthropic"];
 }
 
 // Models that cannot answer a chat request (embeddings, images, audio, …).

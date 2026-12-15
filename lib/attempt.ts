@@ -40,10 +40,10 @@ export class ProbeRunner {
     return this.calls < this.maxCalls && this.deadline - Date.now() > MIN_ATTEMPT_MS;
   }
 
-  private async once(shape: Shape, model: string, tokenIdx: number, stream: boolean, ua: UaMode, strict: boolean): Promise<Run> {
+  private async once(shape: Shape, model: string, tokenIdx: number, ua: UaMode, strict: boolean): Promise<Run> {
     this.calls++;
     const tokens = TOKEN_LADDER[shape][tokenIdx];
-    const req = buildProbeRequest(shape, this.base, this.key, model, { tokens, stream, ua, userAgent: this.userAgent, ccVersion: this.ccVersion, strict });
+    const req = buildProbeRequest(shape, this.base, this.key, model, { tokens, ua, userAgent: this.userAgent, ccVersion: this.ccVersion, strict });
     const r = await httpRequest(req.url, req.init, {
       timeoutMs: Math.min(ATTEMPT_TIMEOUT_MS, Math.max(1000, this.deadline - Date.now())),
       maxBytes: 262144,
@@ -63,7 +63,6 @@ export class ProbeRunner {
   // neither a generic client rejection nor a version gate may overwrite it.
   async combo(shape: Shape, model: string): Promise<Run | null> {
     let tokenIdx = 0;
-    let stream = false;
     let ua: UaMode = "default";
     const fixedUa = Boolean(this.userAgent?.trim());
     const triedUa = new Set<UaMode>();
@@ -74,10 +73,9 @@ export class ProbeRunner {
     let last: Run | null = null;
     for (let step = 0; step < 4 && this.canCall(); step++) {
       triedUa.add(ua);
-      last = await this.once(shape, model, tokenIdx, stream, ua, strict);
+      last = await this.once(shape, model, tokenIdx, ua, strict);
       const { outcome, version, uaFixable } = last.c;
       if (outcome === "param" && tokenIdx + 1 < TOKEN_LADDER[shape].length) tokenIdx++;
-      else if (outcome === "stream" && !stream) stream = true;
       else if (outcome === "ccVersion" && shape === "anthropic" && !fixedUa && version && !versionTried && (version !== this.ccVersion || ua !== "claude")) {
         versionTried = true;
         this.ccVersion = version;

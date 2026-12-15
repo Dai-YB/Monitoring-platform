@@ -3,7 +3,6 @@ import { orderProbeModels, shapesFor } from "./models";
 import { redact } from "./net";
 import { ProbeRunner, type Run } from "./attempt";
 import type { KeyState, ModelRatio, ProbeSummary } from "./types";
-import { isCodexUserAgent } from "./user-agent";
 
 // The authoritative liveness probe: 可用 means a real completion came back,
 // nothing less. Models the operator really uses go first (pinned model, the one
@@ -36,7 +35,7 @@ export interface ProbeInput {
   userAgent?: string;
 }
 
-const INCONCLUSIVE_ORDER: Outcome[] = ["blocked", "codexOnly", "ccOnly", "ccVersion", "rateLimited", "internal", "upstream", "transient", "param", "stream", "other"];
+const INCONCLUSIVE_ORDER: Outcome[] = ["blocked", "codexOnly", "ccOnly", "ccVersion", "rateLimited", "internal", "upstream", "transient", "param", "stream", "endpoint", "other"];
 
 function describe(run: Run, tried: number): string {
   const m = run.c.message;
@@ -56,7 +55,9 @@ function describe(run: Run, tried: number): string {
     case "param":
       return `上游不接受检测请求的参数：${m}`;
     case "stream":
-      return `上游要求流式请求：${m}`;
+      return `已发送流式请求，上游仍拒绝：${m}`;
+    case "endpoint":
+      return `上游不支持测活接口 ${run.path}：${m}`;
     default:
       return m;
   }
@@ -109,7 +110,8 @@ export async function probeKey(base: string, key: string, input: ProbeInput): Pr
         return "nextModel";
       case "endpoint":
       case "other":
-        st.definitive.push(run);
+        // A missing endpoint or an empty stream doesn't establish key validity.
+        st.inconclusive.push(run);
         return "next";
       case "blocked":
         st.inconclusive.push(run);
@@ -138,7 +140,6 @@ export async function probeKey(base: string, key: string, input: ProbeInput): Pr
   // Pass 1: each model on its own shapes; a failing upstream skips to the next model.
   pass1: for (const model of order) {
     const shapes = shapesFor(model);
-    if (isCodexUserAgent(input.userAgent) && shapes.includes("responses")) shapes.reverse();
     for (let i = 0; i < shapes.length; i++) {
       if (!runner.canCall()) break pass1;
       const run = await runner.combo(shapes[i], model);
@@ -171,8 +172,7 @@ export async function probeKey(base: string, key: string, input: ProbeInput): Pr
   }
   if (!st.inconclusive.length && st.definitive.length) {
     const d = st.definitive[st.definitive.length - 1];
-    const allModel = st.definitive.every((r) => r.c.outcome === "modelIssue");
-    return result("dead", d, allModel ? `没有可用的模型/渠道（已试 ${tried} 个模型）：${d.c.message}` : d.c.message, false);
+    return result("dead", d, `没有可用的模型/渠道（已试 ${tried} 个模型）：${d.c.message}`, false);
   }
   if (st.inconclusive.length) {
     const pick = INCONCLUSIVE_ORDER.map((o) => st.inconclusive.find((r) => r.c.outcome === o)).find(Boolean) ?? st.inconclusive[0];
