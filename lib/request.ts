@@ -26,7 +26,7 @@ export const TOKEN_LADDER: Record<Shape, TokenRung[]> = {
     { param: "max_tokens", value: 1 },
     { param: "max_tokens", value: 16 },
   ],
-  responses: [{ param: "max_output_tokens", value: 16 }, { param: "none" }],
+  responses: [{ param: "max_output_tokens", value: 128 }, { param: "none" }],
   gemini: [
     { param: "maxOutputTokens", value: 1 },
     { param: "maxOutputTokens", value: 16 },
@@ -69,7 +69,14 @@ export function buildProbeRequest(shape: Shape, base: string, key: string, model
       body.metadata = { user_id: `user_${randomHex(32)}_account__session_${crypto.randomUUID()}` };
     }
   } else {
-    body.input = "hi";
+    headers["openai-beta"] = "responses=experimental";
+    headers.originator = "codex_cli_rs";
+    headers.version = "0.180.0";
+    body.input = [{ role: "user", content: [{ type: "input_text", text: "hi" }] }];
+    body.reasoning = { effort: "medium" };
+    body.store = false;
+    body.prompt_cache_key = "monitoring-platform-codex-probe";
+    body.include = ["reasoning.encrypted_content"];
   }
   if (o.tokens.param !== "none" && o.tokens.param !== "maxOutputTokens") body[o.tokens.param] = o.tokens.value;
   return { url: `${base}${path}`, path, init: { method: "POST", headers, body: JSON.stringify(body) } };

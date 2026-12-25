@@ -251,7 +251,7 @@ export function Dashboard({ edit, onEditChange, onLogout }: { edit: boolean; onE
             ))}
           </div>
         )}
-        <p className="pb-4 pt-2 text-center text-[11px] text-dark-600">测活会向模型发送流式 “hi” 请求，收到有效输出才判定为可用</p>
+        <p className="pb-4 pt-2 text-center text-[11px] text-dark-500">GPT 使用 Codex CLI 0.180.0 Responses 模板 · 中等思考强度 · 流式测活</p>
       </main>
 
       {siteModal && <SiteFormModal site={siteModal.site} onClose={() => setSiteModal(null)} onSubmit={saveSite} />}

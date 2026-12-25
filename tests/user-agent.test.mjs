@@ -184,12 +184,17 @@ test("custom UA and streaming survive a Responses parameter retry", async (t) =>
   const runner = new ProbeRunner(BASE, KEY, Date.now() + 45000, 16, CUSTOM);
   assert.equal((await runner.combo("responses", "gpt-4o-mini")).c.outcome, "ok");
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].body.max_output_tokens, 16);
+  assert.equal(calls[0].body.max_output_tokens, 128);
   assert.equal(calls[1].body.max_output_tokens, undefined);
   for (const c of calls) {
     assert.equal(c.path, "/v1/responses");
-    assert.equal(c.body.input, "hi");
+    assert.deepEqual(c.body.input, [{ role: "user", content: [{ type: "input_text", text: "hi" }] }]);
+    assert.deepEqual(c.body.reasoning, { effort: "medium" });
     assert.equal(c.body.stream, true);
+    assert.equal(c.body.store, false);
+    assert.equal(c.headers.get("originator"), "codex_cli_rs");
+    assert.equal(c.headers.get("version"), "0.180.0");
+    assert.equal(c.headers.get("openai-beta"), "responses=experimental");
     assert.equal(c.headers.get("accept"), "text/event-stream");
   }
   assertUa(calls, CUSTOM);

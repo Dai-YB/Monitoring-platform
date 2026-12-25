@@ -111,14 +111,14 @@ npx wrangler pages secret put ADMIN_USERNAME   # 可选，默认 admin
 所有服务端上游请求（模型列表、真实补全、倍率、余额及其重试）默认携带 Windows Codex CLI UA：
 
 ```text
-codex_cli_rs/0.174.0 (Windows 10.0.26200; x86_64) WindowsTerminal
+codex_cli_rs/0.180.0 (Windows 10.0.26200; x86_64) WindowsTerminal
 ```
 
-版本依据：[Codex CLI 0.174.0 稳定版](https://github.com/openai/codex/releases/tag/rust-v0.174.0)（2026-12-04）；格式依据该版本的 `codex-rs/login/src/auth/default_client.rs`。默认值集中在 `lib/user-agent.ts`，不会在运行时联网检查或自动升级。
+版本依据：[Codex CLI 0.180.0 稳定版](https://github.com/openai/codex/releases/tag/rust-v0.180.0)（2026-12-23）；格式依据该版本的 `codex-rs/login/src/auth/default_client.rs`。默认值集中在 `lib/user-agent.ts`，不会在运行时联网检查或自动升级。
 
 - 网站的 **User-Agent** 留空即可使用默认值，已有网站无需逐个修改。
 - 若站点要求特定客户端，在「编辑网站 → User-Agent」选择预设或粘贴该站实际请求成功的 UA。自定义值固定用于该网站所有上游请求，包括重试；清空恢复默认。
-- 默认和自定义 UA 均使用 `/v1/responses` 测活 OpenAI 模型，不回退到聊天接口。明确的「仅限 Codex 官方客户端」限制保留为检测异常，不盲目切换到浏览器 UA；UA 之外的客户端校验需要站点侧允许监控请求。
+- GPT 测活使用 Codex CLI 0.180.0 Responses 模板（`originator`、`version`、`openai-beta`），请求保持 SSE，`store: false`，推理强度为 `medium`。自定义 UA 仍会应用于请求；无论 UA 如何配置，都不回退到 Chat Completions。明确的「仅限 Codex 官方客户端」限制保留为检测异常，不盲目切换到浏览器 UA；UA 之外的客户端校验需要站点侧允许监控请求。
 - 默认模式遇到一般客户端限制时会在既有请求预算内有限回退，保留 Claude Code 分组/版本适配；自定义 UA 不会被回退覆盖。IP 限制和验证码挑战不会靠换 UA 盲目重试。
 - 展开 Key 的「探测记录」可查看每次请求实际使用的 UA。修改网站 UA 会清除旧测活结果和余额缓存，需重新测活。
 - **UA 不是成功保证**：鉴权、余额、模型权限、IP 限制和验证码挑战仍可能导致失败，只有真实补全成功才会标记可用。
@@ -149,7 +149,7 @@ A self-hosted dashboard for monitoring AI API relay stations (New-API / One-API 
 ### ✨ Features
 
 - **Multi-site / multi-group**: manage many keys (groups) under each relay station.
-- **Streaming liveness checks** send `"hi"` over SSE on every attempt and require actual model output. OpenAI-compatible probes use `/v1/responses`. Claude and Gemini try their native `/v1/messages` and `streamGenerateContent?alt=sse` endpoints first. Model lists, pricing and balances still use regular GET requests.
+- **Streaming liveness checks** send `"hi"` over SSE on every attempt and require actual model output. GPT probes use the Codex CLI 0.180.0 Responses template (`originator`, `version`, `openai-beta`), `store: false`, and medium reasoning effort. Claude and Gemini try their native `/v1/messages` and `streamGenerateContent?alt=sse` endpoints first. Model lists, pricing and balances still use regular GET requests.
 - **Four states**: available / no quota (key valid, balance used up) / unavailable (key rejected, or no usable model) / check error (timeout, gateway error, WAF block, upstream rate limit — inconclusive, never reported as unavailable). Expand a key to see every probe request.
 - **Ratios and models**: `GET /api/pricing` (New-API/One-API) for the **group ratio** and **per-model ratios**; sub2api uses `GET /v1/sub2api/billing`.
 - **Balance (site-level)**: one site = one account. The balance is shown once per site (never multiplied per key); the total is the sum across sites. A failed refresh keeps the last known balance.
@@ -231,9 +231,9 @@ npx wrangler pages secret put ADMIN_USERNAME   # optional, defaults to "admin"
 
 ### 🖥️ User-Agent / Client Compatibility
 
-All server-side upstream requests default to `codex_cli_rs/0.174.0 (Windows 10.0.26200; x86_64) WindowsTerminal`, including model listing, completions, pricing, balance and retries. The version is pinned to the [2026-12-04 stable release](https://github.com/openai/codex/releases/tag/rust-v0.174.0) in `lib/user-agent.ts`; there is no runtime version lookup.
+All server-side upstream requests default to `codex_cli_rs/0.180.0 (Windows 10.0.26200; x86_64) WindowsTerminal`, including model listing, completions, pricing, balance and retries. The version is pinned to the [2026-12-04 stable release](https://github.com/openai/codex/releases/tag/rust-v0.174.0) in `lib/user-agent.ts`; there is no runtime version lookup.
 
-Leave a site's **User-Agent** empty to use the default, or choose/paste a known-working client UA in the site editor. A custom value applies to every upstream request and is never overwritten by fallback logic. All UAs use `/v1/responses` for OpenAI models, with no fallback to Chat Completions. An explicit Codex-only restriction remains inconclusive rather than rotating browser UAs; the station may need to allow monitoring clients. Default mode allows bounded compatibility fallbacks for generic client restrictions, including Claude Code gates, within the existing call/time limits. IP restrictions and CAPTCHA challenges do not trigger UA rotation. Probe logs show the actual UA; changing the setting invalidates old test/balance results. A UA alone never guarantees availability: a real completion is still required.
+Leave a site's **User-Agent** empty to use the default, or choose/paste a known-working client UA in the site editor. A custom value applies to every upstream request and is never overwritten by fallback logic. OpenAI probes use `/v1/responses` with the Codex CLI 0.180.0 request template and medium reasoning, regardless of the configured UA. No Chat Completions fallback is made. An explicit Codex-only restriction remains inconclusive rather than rotating browser UAs; the station may need to allow monitoring clients. Default mode allows bounded compatibility fallbacks for generic client restrictions, including Claude Code gates, within the existing call/time limits. IP restrictions and CAPTCHA challenges do not trigger UA rotation. Probe logs show the actual UA; changing the setting invalidates old test/balance results. A UA alone never guarantees availability: a real completion is still required.
 
 Run local regression tests with `npm test` (Node.js 22.15+, no real keys required), then `npm run typecheck` and `npm run build`.
 

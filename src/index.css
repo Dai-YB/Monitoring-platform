@@ -30,7 +30,7 @@
     @apply glass rounded-2xl;
   }
   .card-hover {
-    @apply transition-all duration-300 hover:border-primary-500/20 hover:shadow-card-hover;
+    @apply transition-all duration-300 hover:border-primary-400/25 hover:shadow-card-hover;
   }
   .btn {
     @apply inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-medium transition-all duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;

@@ -46,7 +46,8 @@ export function KeyDetail({ apiKey, state, keyLine }: { apiKey: ApiKey; state: K
       {state === "available" && probe?.model && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-emerald-300/90">
           <CheckCircle2 size={14} />
-          <span>真实请求成功</span>
+          <span>流式请求成功</span>
+          {probe.endpoint === "/v1/responses" && <span className="chip text-primary-200 bg-primary-500/10 ring-primary-400/25">Codex · medium</span>}
           <code className="font-mono text-emerald-200/80">{probe.endpoint}</code>
           <code className="font-mono text-emerald-200/80">{probe.model}</code>
           <span className="font-mono">{formatMs(s?.latency_ms)}</span>

@@ -1,6 +1,6 @@
-// Codex CLI stable release: https://github.com/openai/codex/releases/tag/rust-v0.174.0
+// Codex CLI stable release: https://github.com/openai/codex/releases/tag/rust-v0.180.0
 // Format matches codex-rs/login/src/auth/default_client.rs at that tag.
-export const DEFAULT_USER_AGENT = "codex_cli_rs/0.174.0 (Windows 10.0.26200; x86_64) WindowsTerminal";
+export const DEFAULT_USER_AGENT = "codex_cli_rs/0.180.0 (Windows 10.0.26200; x86_64) WindowsTerminal";
 export const DEFAULT_CC_VERSION = "2.1.0";
 export const claudeUserAgent = (version = DEFAULT_CC_VERSION) => `claude-cli/${version} (external, cli)`;
 export const BROWSER_UA =
